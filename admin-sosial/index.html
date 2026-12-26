@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<title>Admin Global Social Chat | World Envy</title>
+<link rel="stylesheet" href="admin-sosial.css">
+</head>
+<body>
+<header class="bar">
+  <h1>Admin Global Social Chat</h1>
+  <div class="bar-r"><span id="who" class="muted"></span><button id="logout" class="btn sm" type="button" hidden>Keluar</button></div>
+</header>
+
+<main id="login" class="wrap narrow">
+  <form id="login-form" class="card" autocomplete="on">
+    <h2>Masuk admin</h2>
+    <p class="muted">Hanya akun admin yang terdaftar yang bisa membuka panel ini.</p>
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="username" required>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <p id="login-msg" class="msg" role="status"></p>
+    <button class="btn primary" type="submit">Masuk</button>
+  </form>
+</main>
+
+<main id="app" class="wrap" hidden>
+  <nav class="tabs" role="tablist" aria-label="Menu admin">
+    <button role="tab" class="tab on" data-tab="akun" type="button">Akun</button>
+    <button role="tab" class="tab" data-tab="pesan" type="button">Pesan</button>
+    <button role="tab" class="tab" data-tab="kata" type="button">Kata terlarang</button>
+    <button role="tab" class="tab" data-tab="log" type="button">Log</button>
+  </nav>
+  <p id="app-msg" class="msg" role="status"></p>
+
+  <section id="tab-akun">
+    <div class="tools">
+      <input id="q" type="search" placeholder="Cari username..." aria-label="Cari username">
+      <select id="flt" aria-label="Filter status">
+        <option value="all">Semua</option>
+        <option value="pending">Menunggu persetujuan</option>
+        <option value="approved">Disetujui</option>
+        <option value="rejected">Ditolak</option>
+        <option value="suspended">Ditangguhkan</option>
+      </select>
+      <button id="reload" class="btn sm" type="button">Muat ulang</button>
+    </div>
+    <p id="count" class="muted"></p>
+    <div id="members" class="list"></div>
+  </section>
+
+  <section id="tab-pesan" hidden>
+    <div class="tools">
+      <input id="mq" type="search" placeholder="Cari isi pesan atau username..." aria-label="Cari pesan">
+      <button id="mreload" class="btn sm" type="button">Muat ulang</button>
+    </div>
+    <div id="messages" class="list"></div>
+  </section>
+
+  <section id="tab-kata" hidden>
+    <form id="term-form" class="tools">
+      <input id="term" type="text" maxlength="80" placeholder="Tambah kata terlarang" aria-label="Kata terlarang baru">
+      <button class="btn primary sm" type="submit">Tambah</button>
+    </form>
+    <p class="muted">Filter mengenali variasi seperti huruf diulang, spasi, dan angka pengganti huruf (misal "4njing").</p>
+    <div id="terms" class="chips"></div>
+  </section>
+
+  <section id="tab-log" hidden>
+    <div id="logs" class="list"></div>
+  </section>
+</main>
+
+<div id="modal" class="modal" hidden><div id="dlg" class="card dlg" role="dialog" aria-modal="true"></div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="admin-sosial.js"></script>
+</body>
+</html>
