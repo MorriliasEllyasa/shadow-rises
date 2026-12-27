@@ -5,7 +5,6 @@
   "use strict";
   var SUPABASE_URL = "https://cbcfrnxgcbetueuyhfpe.supabase.co";
   var SUPABASE_KEY = "sb_publishable_hygoytfqzzQbI55iMeUiiA_4aLhnhkL";
-  var AV_BASE = SUPABASE_URL + "/storage/v1/object/public/avatars/";
   var IDLE_MS = 20 * 60 * 1000;
 
   var db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -17,17 +16,22 @@
   function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
   function hue(s) { var h = 0; s = String(s || "?"); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
   function when(iso) { if (!iso) return "-"; try { return new Date(iso).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }); } catch (e) { return iso; } }
-  function say(node, text, kind) { node.textContent = text || ""; node.className = "msg" + (kind ? " " + kind : ""); }
+  function fr(m) {
+    m = String(m || "");
+    if (/non-2xx|Edge Function/i.test(m)) return "Server sedang bermasalah. Coba lagi beberapa saat lagi.";
+    if (/failed to fetch|networkerror|load failed/i.test(m)) return "Koneksi internet bermasalah. Periksa jaringanmu lalu coba lagi.";
+    if (/row-level security|permission denied|not authorized|forbidden/i.test(m)) return "Kamu tidak punya izin untuk tindakan ini.";
+    if (/jwt|expired/i.test(m)) return "Sesi habis. Silakan masuk lagi.";
+    if (/duplicate key|already exists/i.test(m)) return "Data itu sudah ada.";
+    return m;
+  }
+  function say(node, text, kind) { node.textContent = fr(text); node.className = "msg" + (kind ? " " + kind : ""); }
   function appMsg(t, k) { say($("app-msg"), t, k); if (t && k === "ok") setTimeout(function () { if ($("app-msg").textContent === t) say($("app-msg"), ""); }, 4000); }
   function avatar(m, size) {
     var a = el("div", "av");
     if (size) { a.style.width = a.style.height = size + "px"; a.style.flexBasis = size + "px"; }
     a.style.background = "hsl(" + hue(m.username) + ",45%,38%)";
-    if (m.avatar_path) {
-      var i = document.createElement("img"); i.alt = ""; i.loading = "lazy"; i.src = AV_BASE + encodeURI(m.avatar_path);
-      i.addEventListener("error", function () { i.remove(); a.textContent = (m.username || "?").charAt(0).toUpperCase(); });
-      a.appendChild(i);
-    } else a.textContent = (m.username || "?").charAt(0).toUpperCase();
+    a.textContent = (m.username || "?").charAt(0).toUpperCase();
     return a;
   }
 
@@ -160,7 +164,12 @@
         var a = el("div", "acts");
         function btn(label, cls, fn) { var b = el("button", "btn sm " + (cls || ""), label); b.type = "button"; b.addEventListener("click", fn); a.appendChild(b); }
         if (m.approval_status !== "approved") btn("Setujui", "primary", function () { quick(m, { p_status: "approved" }, "Akun disetujui."); });
-        if (m.approval_status !== "rejected") btn("Tolak", "", function () { quick(m, { p_status: "rejected" }, "Akun ditolak."); });
+        if (m.approval_status !== "rejected") btn("Tolak", "bad", function () {
+          confirmDialog("Tolak akun", "Akun " + m.username + " akan ditolak dan langsung dihapus otomatis beserta semua pesannya. Orangnya masih bisa mendaftar lagi.", "Tolak dan hapus", { danger: true }, async function () {
+            var r = await db.rpc("admin_update_member", { p_user_id: m.user_id, p_status: "rejected" });
+            if (r.error) throw r.error; appMsg("Akun ditolak dan dihapus.", "ok"); await loadMembers();
+          });
+        });
         btn("Ubah", "", function () { editDialog(m); });
         btn(m.is_suspended ? "Aktifkan lagi" : "Tangguhkan", "", function () { m.is_suspended ? quick(m, { p_suspended: false }, "Penangguhan dicabut.") : suspendDialog(m); });
         btn("Hapus pesan", "bad", function () {
@@ -170,9 +179,7 @@
           });
         });
         btn("Hapus akun", "bad", function () {
-          confirmDialog("Hapus akun", "Akun " + m.username + " beserta semua pesan dan fotonya akan dihapus permanen. Orangnya bisa mendaftar lagi.", "Hapus akun", { danger: true, type: m.username }, async function () {
-            var lst = await db.storage.from("avatars").list(m.user_id, { limit: 100 });
-            if (lst.data && lst.data.length) await db.storage.from("avatars").remove(lst.data.map(function (f) { return m.user_id + "/" + f.name; }));
+          confirmDialog("Hapus akun", "Akun " + m.username + " beserta semua pesannya akan dihapus permanen. Orangnya bisa mendaftar lagi.", "Hapus akun", { danger: true, type: m.username }, async function () {
             var r = await db.rpc("admin_delete_member", { p_user_id: m.user_id });
             if (r.error) throw r.error; appMsg("Akun dihapus.", "ok"); await loadMembers();
           });
@@ -216,22 +223,19 @@
       var b = el("textarea"); b.maxLength = 160; b.value = m.bio || ""; d.appendChild(b);
       d.appendChild(el("label", null, "Status"));
       var s = el("select");
-      [["pending", "Menunggu persetujuan"], ["approved", "Disetujui"], ["rejected", "Ditolak"]].forEach(function (o) { var op = el("option", null, o[1]); op.value = o[0]; if (o[0] === m.approval_status) op.selected = true; s.appendChild(op); });
+      [["pending", "Menunggu persetujuan"], ["approved", "Disetujui"]].forEach(function (o) { var op = el("option", null, o[1]); op.value = o[0]; if (o[0] === m.approval_status) op.selected = true; s.appendChild(op); });
       d.appendChild(s);
-      var cw = el("label", "chk"); var cb = el("input"); cb.type = "checkbox"; cb.disabled = !m.avatar_path;
-      cw.append(cb, document.createTextNode(" Hapus foto profil")); d.appendChild(cw);
       var msg = el("p", "msg"); d.appendChild(msg);
       var acts = el("div", "acts");
       var ok = el("button", "btn primary", "Simpan"); ok.type = "button";
       var no = el("button", "btn", "Batal"); no.type = "button"; no.addEventListener("click", close);
       ok.addEventListener("click", async function () {
-        var args = { p_user_id: m.user_id, p_clear_avatar: cb.checked, p_bio: b.value };
+        var args = { p_user_id: m.user_id, p_bio: b.value };
         if (u.value.trim() !== m.username) args.p_username = u.value.trim();
         if (s.value !== m.approval_status) args.p_status = s.value;
         ok.disabled = true;
         var r = await db.rpc("admin_update_member", args);
         if (r.error) { ok.disabled = false; return say(msg, r.error.message, "err"); }
-        if (cb.checked && m.avatar_path) await db.storage.from("avatars").remove([m.avatar_path]);
         close(); appMsg("Akun diperbarui.", "ok"); await loadMembers();
       });
       acts.append(ok, no); d.appendChild(acts);

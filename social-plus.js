@@ -1,11 +1,10 @@
 /* Tambahan Global Social Chat (World Envy)
-   Foto profil, bio, profil anggota, hapus pesan sendiri.
+   Tampilan ala Discord, avatar huruf, bio, profil anggota, hapus pesan sendiri.
    Dipasang di atas kode chat yang sudah ada; memakai klien `memberDb` milik halaman. */
 (function () {
   "use strict";
   if (typeof memberDb === "undefined" || typeof SUPABASE_URL === "undefined") return;
 
-  var AV_BASE = SUPABASE_URL + "/storage/v1/object/public/avatars/";
   var BIO_MAX = 160;
   var state = { me: null, profiles: new Map(), queue: new Set(), timer: 0, modalFor: null };
   var $ = function (id) { return document.getElementById(id); };
@@ -21,23 +20,14 @@
     for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
     return h;
   }
-  function avatarUrl(p) { return p && p.avatar_path ? AV_BASE + encodeURI(p.avatar_path) : ""; }
+  function initial(name) {
+    var c = String(name || "?").trim().charAt(0).toUpperCase();
+    return c || "?";
+  }
   function fillAvatar(node, profile, name) {
-    node.textContent = "";
-    var url = avatarUrl(profile);
-    if (url) {
-      var img = document.createElement("img");
-      img.alt = "Foto profil " + (name || "anggota");
-      img.loading = "lazy";
-      img.decoding = "async";
-      img.src = url;
-      img.addEventListener("error", function () { img.remove(); node.textContent = (name || "?").charAt(0).toUpperCase(); node.classList.remove("plus-has-img"); });
-      node.appendChild(img);
-      node.classList.add("plus-has-img");
-    } else {
-      node.classList.remove("plus-has-img");
-      node.textContent = (name || "?").charAt(0).toUpperCase() || "?";
-    }
+    var nm = name || (profile && profile.username) || "?";
+    node.textContent = initial(nm);
+    node.style.setProperty("--h", hue(nm));
   }
 
   /* ---------- profil: ambil dan simpan sementara ---------- */
@@ -50,41 +40,71 @@
     var ids = Array.from(state.queue).slice(0, 100);
     ids.forEach(function (i) { state.queue.delete(i); });
     if (!ids.length) return;
-    var r = await memberDb.from("community_members").select("user_id,username,bio,avatar_path,created_at").in("user_id", ids);
+    var r = await memberDb.from("community_members").select("user_id,username,bio,created_at").in("user_id", ids);
     (r.data || []).forEach(function (p) { state.profiles.set(p.user_id, p); });
-    ids.forEach(function (i) { if (!state.profiles.has(i)) state.profiles.set(i, { user_id: i, username: "Anggota", bio: "", avatar_path: "" }); });
+    ids.forEach(function (i) { if (!state.profiles.has(i)) state.profiles.set(i, { user_id: i, username: "Anggota", bio: "" }); });
     decorateAll();
     if (state.queue.size) state.timer = setTimeout(flushQueue, 150);
   }
 
-  /* ---------- hiasan pesan ---------- */
+  /* ---------- hiasan pesan (tampilan Discord) ---------- */
+  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function dayKey(d) { return d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate(); }
+  function clock(d) { return pad(d.getHours()) + "." + pad(d.getMinutes()); }
+  function dayLabel(d) {
+    var now = new Date(), y = new Date(now.getTime() - 864e5);
+    if (dayKey(d) === dayKey(now)) return "Hari ini";
+    if (dayKey(d) === dayKey(y)) return "Kemarin";
+    return d.getDate() + " " + MONTHS[d.getMonth()] + " " + d.getFullYear();
+  }
   function enhance(art) {
     var uid = art.dataset.userId;
     if (!uid) return;
-    var head = art.querySelector(".social-chat-message-head");
-    var av = head && head.querySelector(".social-chat-avatar");
-    var name = head && head.querySelector("strong");
-    if (art.dataset.plus !== "1") {
-      art.dataset.plus = "1";
+    if (art.dataset.dc !== "1") {
+      art.dataset.dc = "1";
+      art.classList.add("dc-msg");
+      var head = art.querySelector(".social-chat-message-head");
+      var av = head && head.querySelector(".social-chat-avatar");
+      var name = head && head.querySelector("strong");
+      var time = name && name.nextElementSibling;
+      if (time) time.classList.add("dc-time");
+      var d = new Date(art.dataset.ts || "");
+      if (time && !isNaN(d)) { time.textContent = dayLabel(d) + " " + clock(d); art.dataset.clock = clock(d); }
+      var avBox = el("div", "dc-msg-av");
+      if (av) avBox.appendChild(av);
+      var main = el("div", "dc-msg-main");
+      var actions = art.querySelector(".social-chat-message-actions");
+      Array.prototype.slice.call(art.children).forEach(function (c) {
+        if (c !== actions && c !== avBox) main.appendChild(c);
+      });
+      art.insertBefore(avBox, art.firstChild);
+      art.insertBefore(main, actions || null);
+      var ref = main.querySelector(".social-chat-reply-ref");
+      if (ref) art.classList.add("dc-has-ref");
+      if (actions) actions.classList.add("dc-actions");
       [av, name].forEach(function (n) {
         if (!n) return;
         n.classList.add("plus-clickable");
         n.setAttribute("role", "button");
         n.setAttribute("tabindex", "0");
-        n.addEventListener("click", function () { openProfile(uid); });
+        n.addEventListener("click", function (e) { e.stopPropagation(); openProfile(uid); });
         n.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openProfile(uid); } });
       });
       if (name) name.setAttribute("aria-label", "Lihat profil " + name.textContent);
       addOwnDelete(art, uid);
+      if (art.classList.contains("pinned")) art.classList.add("dc-pin");
     }
     var p = state.profiles.get(uid);
-    if (av && p) fillAvatar(av, p, name ? name.textContent : p.username);
+    var av2 = art.querySelector(".social-chat-avatar");
+    var nm = art.querySelector(".dc-msg-main strong");
+    if (av2) fillAvatar(av2, p, nm ? nm.textContent : (p && p.username));
     if (!p) queueProfiles([uid]);
   }
   function addOwnDelete(art, uid) {
     if (!state.me || state.me.id !== uid) return;
     var box = art.querySelector(".social-chat-message-actions");
-    if (!box) { box = el("div", "social-chat-message-actions"); art.appendChild(box); }
+    if (!box) { box = el("div", "social-chat-message-actions dc-actions"); art.appendChild(box); }
     var has = Array.prototype.some.call(box.querySelectorAll("button"), function (b) { return b.textContent === "Hapus"; });
     if (has) return;
     var b = el("button", "social-chat-btn", "Hapus");
@@ -100,18 +120,38 @@
     var r = await memberDb.from("community_messages").delete().eq("id", id).eq("user_id", state.me.id).select("id");
     if (r.error || !(r.data && r.data.length)) {
       btn.disabled = false;
-      window.alert("Pesan gagal dihapus." + (r.error ? " " + r.error.message : ""));
+      window.alert("Pesan gagal dihapus." + (r.error ? " " + friendly(r.error.message) : ""));
       return;
     }
     art.remove(); // pembaruan real-time akan merapikan tampilan semua pengguna
   }
+  var feedObs = null;
   function decorateAll() {
     var feed = $("social-chat-feed");
     if (!feed) return;
-    feed.querySelectorAll("article.social-chat-message").forEach(function (a) {
-      // pesan yang dibuat ulang tidak punya penanda; yang lama cukup diberi foto
+    if (feedObs) feedObs.disconnect();
+    var prev = null, prevDay = "", prevTs = 0;
+    Array.prototype.slice.call(feed.querySelectorAll(".dc-divider")).forEach(function (n) { n.remove(); });
+    Array.prototype.slice.call(feed.children).forEach(function (a) {
+      if (!a.matches || !a.matches("article.social-chat-message")) return;
       enhance(a);
+      var d = new Date(a.dataset.ts || "");
+      var ok = !isNaN(d);
+      var dk = ok ? dayKey(d) : "";
+      if (ok && dk !== prevDay) {
+        var dv = el("div", "dc-divider");
+        dv.setAttribute("role", "separator");
+        dv.appendChild(el("span", null, dayLabel(d)));
+        feed.insertBefore(dv, a);
+        prev = null;
+      }
+      var cont = !!(prev && ok && prev.dataset.userId === a.dataset.userId && (d.getTime() - prevTs) < 7 * 60000 &&
+        !a.classList.contains("dc-has-ref") && !a.classList.contains("pinned") && !prev.classList.contains("pinned"));
+      a.classList.toggle("dc-cont", cont);
+      prev = a; prevDay = dk; prevTs = ok ? d.getTime() : 0;
     });
+    if (feedObs) feedObs.observe(feed, { childList: true });
+    updateJump();
   }
 
   /* ---------- akun saya ---------- */
@@ -122,7 +162,7 @@
       state.me = null;
       if (u) {
         var r = await memberDb.from("community_members")
-          .select("user_id,username,approval_status,is_suspended,suspended_reason,bio,avatar_path,created_at,username_changed_at")
+          .select("user_id,username,approval_status,is_suspended,suspended_reason,bio,created_at,username_changed_at")
           .eq("user_id", u.id).maybeSingle();
         if (r.data) { state.me = { id: u.id, row: r.data }; state.profiles.set(u.id, r.data); }
       }
@@ -181,10 +221,10 @@
     state.modalFor = uid;
     var p = state.profiles.get(uid);
     if (!p || p.bio == null) {
-      var r = await memberDb.from("community_members").select("user_id,username,bio,avatar_path,created_at").eq("user_id", uid).maybeSingle();
+      var r = await memberDb.from("community_members").select("user_id,username,bio,created_at").eq("user_id", uid).maybeSingle();
       if (r.data) { p = r.data; state.profiles.set(uid, p); }
     }
-    if (!p) { p = { user_id: uid, username: "Anggota", bio: "", avatar_path: "" }; }
+    if (!p) { p = { user_id: uid, username: "Anggota", bio: "" }; }
     renderProfile(p, !!(state.me && state.me.id === uid));
     modal.hidden = false;
     document.body.style.overflow = "hidden";
@@ -194,8 +234,7 @@
   function profileHead(p) {
     var head = el("div", "plus-prof-head");
     var av = el("div", "plus-avatar-lg");
-    av.style.background = "hsl(" + hue(p.username) + ",45%,38%)";
-    fillAvatar(av, p, p.username);
+        fillAvatar(av, p, p.username);
     var box = el("div");
     box.appendChild(el("div", "plus-prof-name", p.username));
     if (p.created_at) box.appendChild(el("div", "plus-prof-meta", "Bergabung " + dateId(p.created_at)));
@@ -219,18 +258,6 @@
     var form = el("form", "plus-form");
     form.noValidate = true;
 
-    var l1 = el("label", null, "Foto profil (JPG, PNG, atau WebP)");
-    l1.setAttribute("for", "plus-file");
-    var file = el("input");
-    file.type = "file"; file.id = "plus-file"; file.accept = "image/jpeg,image/png,image/webp";
-    var rmRow = el("div", "plus-row");
-    var rm = el("button", "social-chat-btn", "Hapus foto");
-    rm.type = "button";
-    rm.disabled = !row.avatar_path;
-    var removePhoto = false;
-    rm.addEventListener("click", function () { removePhoto = true; file.value = ""; rm.disabled = true; msg.textContent = "Foto akan dihapus saat kamu menekan Simpan."; msg.className = "plus-msg"; });
-    rmRow.appendChild(rm);
-
     var l2 = el("label", null, "Bio");
     l2.setAttribute("for", "plus-bio");
     var ta = el("textarea");
@@ -241,8 +268,8 @@
     var msg = el("p", "plus-msg"); msg.setAttribute("role", "status");
     var save = el("button", "social-chat-btn primary", "Simpan profil");
     save.type = "submit";
-    form.append(l1, file, rmRow, l2, ta, count, msg, save);
-    form.addEventListener("submit", function (e) { e.preventDefault(); saveProfile({ file: file.files[0], removePhoto: removePhoto, bio: ta.value, msg: msg, btn: save }); });
+    form.append(l2, ta, count, msg, save);
+    form.addEventListener("submit", function (e) { e.preventDefault(); saveProfile({ bio: ta.value, msg: msg, btn: save }); });
     panel.appendChild(form);
 
     panel.appendChild(el("hr", "plus-sep"));
@@ -261,25 +288,13 @@
       pb.disabled = true;
       var r = await memberDb.auth.updateUser({ password: v });
       pb.disabled = false;
-      if (r.error) { pmsg.textContent = "Gagal: " + r.error.message; pmsg.className = "plus-msg err"; return; }
+      if (r.error) { pmsg.textContent = "Gagal ganti password. " + friendly(r.error.message); pmsg.className = "plus-msg err"; return; }
       np.value = "";
       pmsg.textContent = "Password berhasil diganti."; pmsg.className = "plus-msg ok";
     });
     panel.appendChild(pw);
   }
 
-  /* kecilkan foto ke 256x256 (potong tengah) supaya ringan */
-  async function shrinkImage(file) {
-    var bmp = await createImageBitmap(file);
-    var side = Math.min(bmp.width, bmp.height);
-    var sx = (bmp.width - side) / 2, sy = (bmp.height - side) / 2;
-    var cv = document.createElement("canvas");
-    cv.width = 256; cv.height = 256;
-    var ctx = cv.getContext("2d");
-    ctx.drawImage(bmp, sx, sy, side, side, 0, 0, 256, 256);
-    if (bmp.close) bmp.close();
-    return await new Promise(function (res, rej) { cv.toBlob(function (b) { b ? res(b) : rej(new Error("Gagal memproses gambar.")); }, "image/jpeg", 0.86); });
-  }
   async function saveProfile(o) {
     var msg = o.msg;
     function fail(t) { msg.textContent = t; msg.className = "plus-msg err"; o.btn.disabled = false; }
@@ -290,38 +305,70 @@
     if (bio.length > BIO_MAX) return fail("Bio maksimal " + BIO_MAX + " karakter.");
     o.btn.disabled = true;
     msg.textContent = "Menyimpan..."; msg.className = "plus-msg";
-    var newPath = null, oldPath = row.avatar_path || "";
     try {
-      if (o.file) {
-        if (!/^image\/(jpeg|png|webp)$/.test(o.file.type)) return fail("Format foto harus JPG, PNG, atau WebP.");
-        if (o.file.size > 8 * 1024 * 1024) return fail("Ukuran foto maksimal 8 MB.");
-        var blob = await shrinkImage(o.file);
-        newPath = state.me.id + "/avatar-" + Date.now() + ".jpg";
-        var up = await memberDb.storage.from("avatars").upload(newPath, blob, { contentType: "image/jpeg", cacheControl: "3600", upsert: false });
-        if (up.error) return fail("Foto gagal diunggah: " + up.error.message);
-      } else if (o.removePhoto) { newPath = ""; }
-      var rpc = await memberDb.rpc("update_my_profile", newPath === null ? { p_bio: bio } : { p_bio: bio, p_avatar_path: newPath });
-      if (rpc.error) {
-        if (newPath) await memberDb.storage.from("avatars").remove([newPath]);
-        return fail(rpc.error.message);
-      }
-      if (newPath !== null && oldPath && oldPath !== newPath) await memberDb.storage.from("avatars").remove([oldPath]);
-    } catch (e) { return fail("Terjadi kesalahan: " + (e && e.message ? e.message : e)); }
+      var rpc = await memberDb.rpc("update_my_profile", { p_bio: bio });
+      if (rpc.error) return fail(friendly(rpc.error.message));
+    } catch (e) { return fail("Terjadi kesalahan. Coba lagi beberapa saat lagi."); }
     row.bio = bio;
-    if (newPath !== null) row.avatar_path = newPath;
     state.profiles.set(state.me.id, Object.assign({}, state.profiles.get(state.me.id) || {}, row));
-    msg.textContent = "Profil tersimpan."; msg.className = "plus-msg ok";
     o.btn.disabled = false;
     decorateAll();
     renderProfile(state.profiles.get(state.me.id), true);
     var m2 = panel.querySelector(".plus-msg"); if (m2) { m2.textContent = "Profil tersimpan."; m2.className = "plus-msg ok"; }
   }
+  function friendly(m) { return typeof weFriendly === "function" ? weFriendly(m) : String(m || "Terjadi kesalahan."); }
 
   /* ---------- pasang ---------- */
+  /* ---------- tombol "pesan terbaru", composer, drawer anggota ---------- */
+  function nearBottom(f) { return f.scrollHeight - f.scrollTop - f.clientHeight < 140; }
+  function updateJump() {
+    var f = $("social-chat-feed"), j = $("dc-jump");
+    if (f && j) j.hidden = nearBottom(f);
+  }
+  function setupUi() {
+    var f = $("social-chat-feed"), j = $("dc-jump");
+    if (f) {
+      f.addEventListener("scroll", updateJump, { passive: true });
+      f.addEventListener("click", function (e) {
+        if (!window.matchMedia("(hover:none)").matches) return;
+        if (e.target.closest("button,a,.plus-clickable")) return;
+        var m = e.target.closest(".dc-msg");
+        var cur = f.querySelector(".dc-msg.dc-active");
+        if (cur && cur !== m) cur.classList.remove("dc-active");
+        if (m) m.classList.toggle("dc-active");
+      });
+    }
+    if (j) j.addEventListener("click", function () { if (f) f.scrollTo({ top: f.scrollHeight, behavior: "smooth" }); });
+    var ta = $("social-chat-message-input"), form = $("social-chat-composer");
+    if (ta) {
+      var grow = function () { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; };
+      ta.addEventListener("input", grow);
+      if (form) form.addEventListener("submit", function () { setTimeout(grow, 60); });
+      ta.addEventListener("keydown", function (e) {
+        if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+        if (window.matchMedia("(pointer:coarse)").matches) return;
+        e.preventDefault();
+        if (form && ta.value.trim()) { if (form.requestSubmit) form.requestSubmit(); else form.dispatchEvent(new Event("submit", { cancelable: true })); }
+      });
+    }
+    var app = $("dc-app"), btn = $("dc-members-btn"), scrim = $("dc-scrim");
+    function side(open) {
+      if (!app) return;
+      app.classList.toggle("dc-open", open);
+      if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+      if (scrim) scrim.hidden = !open;
+    }
+    if (btn) btn.addEventListener("click", function () { side(!app.classList.contains("dc-open")); });
+    if (scrim) scrim.addEventListener("click", function () { side(false); });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape" && app && app.classList.contains("dc-open")) side(false); });
+  }
+
   function start() {
     var feed = $("social-chat-feed");
+    setupUi();
     if (feed) {
-      new MutationObserver(function () { decorateAll(); }).observe(feed, { childList: true });
+      feedObs = new MutationObserver(function () { decorateAll(); });
+      feedObs.observe(feed, { childList: true });
       decorateAll();
     }
     memberDb.auth.onAuthStateChange(function () { setTimeout(loadMe, 0); });
